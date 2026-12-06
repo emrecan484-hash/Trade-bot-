@@ -1,0 +1,86 @@
+import math
+import random
+
+from btcbot.config import Config, RiskConfig
+from btcbot.indicators import ema, rsi, atr
+from btcbot.position import open_position, update_with_candle, pnl
+from btcbot.risk import position_size, RiskGuard, utc
+from btcbot.backtest import run_backtest
+
+
+def test_ema_constant():
+    assert ema([5.0] * 30, 10)[-1] == 5.0
+
+
+def test_rsi_bounds():
+    xs = [100 + math.sin(i / 3) * 5 for i in range(100)]
+    assert all(0 <= v <= 100 for v in rsi(xs) if v is not None)
+    assert rsi(list(range(1, 50)))[-1] == 100.0
+
+
+def test_atr_positive():
+    h = [i + 2 for i in range(50)]; l = [i for i in range(50)]; c = [i + 1 for i in range(50)]
+    assert atr(h, l, c)[-1] > 0
+
+
+def test_position_size_risks_one_percent():
+    r = RiskConfig()
+    qty = position_size(10_000, 50_000, 49_500, r)   # 500$ stop mesafesi
+    assert abs(qty * 500 - 100) < 1e-9                # 10k * %1 = 100$
+
+
+def test_position_size_capped_by_leverage():
+    r = RiskConfig()
+    qty = position_size(1_000, 50_000, 49_990, r)     # çok dar stop -> büyük pozisyon
+    assert qty * 50_000 <= 1_000 * r.max_leverage + 1e-6
+
+
+def test_long_stop_target_breakeven():
+    r = RiskConfig()
+    p = open_position("long", 1, 100, 10, r, 0)
+    assert (p.stop, p.take_profit) == (90, 120)
+    assert update_with_candle(p, [1, 100, 111, 99, 110, 0], r) is None and p.breakeven_done
+    px, why = update_with_candle(p, [2, 105, 106, 99, 100, 0], r)
+    assert why == "breakeven" and px >= 100
+
+
+def test_same_candle_both_hit_counts_as_stop():
+    r = RiskConfig()
+    p = open_position("short", 1, 100, 10, r, 0)
+    px, why = update_with_candle(p, [1, 100, 115, 75, 90, 0], r)
+    assert why == "stop" and px == 110
+
+
+def test_pnl_fees():
+    r = RiskConfig()
+    p = open_position("long", 2, 100, 10, r, 0)
+    assert abs(pnl(p, 110, 0.001) - (20 - (100 + 110) * 2 * 0.001)) < 1e-9
+
+
+def test_guard_daily_loss_and_streak():
+    g = RiskGuard(RiskConfig())
+    t = utc(1_700_000_000_000)
+    assert g.can_trade(t, 1000)
+    assert not g.can_trade(t, 969)                    # %3.1 günlük zarar
+    g2 = RiskGuard(RiskConfig())
+    for _ in range(3):
+        g2.on_trade_closed(t, -1)
+    assert not g2.can_trade(t, 1000)
+
+
+def test_backtest_runs_and_respects_risk():
+    random.seed(7)
+    candles, px, ts = [], 30_000.0, 1_600_000_000_000
+    for i in range(3000):
+        drift = 0.0006 if (i // 500) % 2 == 0 else -0.0006
+        o = px
+        px = max(1000, px * (1 + drift + random.gauss(0, 0.006)))
+        hi, lo = max(o, px) * (1 + abs(random.gauss(0, 0.002))), min(o, px) * (1 - abs(random.gauss(0, 0.002)))
+        candles.append([ts + i * 3_600_000, o, hi, lo, px, 1.0])
+    cfg = Config(); cfg.paper_balance = 1000
+    res = run_backtest(candles, cfg)
+    assert len(res.trades) > 5
+    for t in res.trades:   # hiçbir işlem bakiyenin ~%1.5'inden fazla kaybettirmemeli (kayma+komisyon payı)
+        prev = t["balance"] - t["pnl"]
+        assert t["pnl"] > -prev * 0.015
+    print(res.summary())
