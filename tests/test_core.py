@@ -6,6 +6,7 @@ from btcbot.indicators import ema, rsi, atr
 from btcbot.position import open_position, update_with_candle, pnl
 from btcbot.risk import position_size, RiskGuard, utc
 from btcbot.backtest import run_backtest
+from btcbot.strategy import signal_at
 
 
 def test_ema_constant():
@@ -71,7 +72,7 @@ def test_guard_daily_loss_and_streak():
 def test_backtest_runs_and_respects_risk():
     random.seed(7)
     candles, px, ts = [], 30_000.0, 1_600_000_000_000
-    for i in range(3000):
+    for i in range(8000):
         drift = 0.0006 if (i // 500) % 2 == 0 else -0.0006
         o = px
         px = max(1000, px * (1 + drift + random.gauss(0, 0.006)))
@@ -84,3 +85,27 @@ def test_backtest_runs_and_respects_risk():
         prev = t["balance"] - t["pnl"]
         assert t["pnl"] > -prev * 0.015
     print(res.summary())
+
+
+def test_stop_is_between_10_and_15_percent():
+    cfg = Config()
+    n = 5
+    ind = {"close": [100.0] * n, "fast": [1, 1, 1, 1, 3], "slow": [2, 2, 2, 2, 2],
+           "trend": [50] * n, "rsi": [50] * n, "atr": [1.0] * n}          # düşük ATR
+    sig = signal_at(ind, 4, cfg.strategy, cfg.risk)
+    assert sig.side == "long" and abs(sig.stop_dist - 10.0) < 1e-9      # taban %10
+    ind["atr"] = [4.0] * n                                              # 3*4 = %12
+    assert abs(signal_at(ind, 4, cfg.strategy, cfg.risk).stop_dist - 12.0) < 1e-9
+    ind["atr"] = [6.0] * n                                              # 3*6 = %18 > %15
+    assert signal_at(ind, 4, cfg.strategy, cfg.risk) is None
+
+
+def test_wide_stop_still_risks_one_percent():
+    r = RiskConfig()
+    qty = position_size(1_000, 100_000, 88_000, r)    # %12 stop
+    assert abs(qty * 12_000 - 10) < 1e-9               # kayıp = 10 USDT = %1
+    assert qty * 100_000 < 100                         # pozisyon değeri ~83 USDT
+
+
+def test_stop_beyond_liquidation_rejected():
+    assert position_size(1_000, 100_000, 70_000, RiskConfig()) == 0.0   # %30 stop, 3x'te likidasyona çok yakın

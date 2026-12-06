@@ -12,6 +12,9 @@ def position_size(balance: float, entry: float, stop: float, r: RiskConfig) -> f
     dist = abs(entry - stop)
     if dist <= 0 or balance <= 0:
         return 0.0
+    # Güvenlik: stop, likidasyon mesafesinin (~1/kaldıraç) en az %20 içinde olmalı.
+    if dist / entry >= 0.8 / r.max_leverage:
+        return 0.0
     qty = balance * r.risk_per_trade / dist
     max_notional = balance * min(r.max_position_notional_pct, r.max_leverage)
     return min(qty, max_notional / entry)

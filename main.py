@@ -1,7 +1,7 @@
 """Kullanım:
   python main.py backtest --days 365            # Binance'ten veri çekip test et
-  python main.py backtest --csv data/btc_1h.csv # CSV ile test
-  python main.py download --days 730 --out data/btc_1h.csv
+  python main.py backtest --csv data/btc_4h.csv # CSV ile test
+  python main.py download --days 730 --out data/btc_4h.csv
   python main.py run                            # BOT_MODE=paper|testnet|live
 """
 import argparse
@@ -32,7 +32,7 @@ def main():
     b.add_argument("--trades", action="store_true", help="tüm işlemleri listele")
     d = sub.add_parser("download")
     d.add_argument("--days", type=int, default=730)
-    d.add_argument("--out", default="data/btc_1h.csv")
+    d.add_argument("--out", default="data/btc_4h.csv")
     sub.add_parser("run")
     args = ap.parse_args()
 

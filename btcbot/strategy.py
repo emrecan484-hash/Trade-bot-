@@ -1,4 +1,4 @@
-"""Trend takip stratejisi.
+"""Trend takip stratejisi (4 saatlik mum, geniş stop).
 
 LONG : fiyat > EMA200 (ana trend yukarı) VE EMA21, EMA55'i yukarı keser VE RSI < 70
 SHORT: fiyat < EMA200 (ana trend aşağı) VE EMA21, EMA55'i aşağı keser VE RSI > 30
@@ -46,7 +46,10 @@ def signal_at(ind: dict, i: int, s: StrategyConfig, r: RiskConfig) -> Optional[S
         return None
     cross_up = f[i - 1] <= sl[i - 1] and f[i] > sl[i]
     cross_dn = f[i - 1] >= sl[i - 1] and f[i] < sl[i]
-    dist = cur_atr * r.stop_atr_mult
+    # Stop: ATR tabanlı ama en az min_stop_pct; max_stop_pct'yi aşan aşırı oynak piyasada işlem yok.
+    dist = max(cur_atr * r.stop_atr_mult, price * r.min_stop_pct)
+    if dist > price * r.max_stop_pct:
+        return None
     if cross_up and price > tr[i] and rs[i] < s.rsi_long_max:
         return Signal("long", price, dist, cur_atr)
     if cross_dn and price < tr[i] and rs[i] > s.rsi_short_min:

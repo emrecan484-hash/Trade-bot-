@@ -1,12 +1,15 @@
 """Tüm ayarlar burada. Risk parametreleri bilinçli olarak muhafazakâr seçildi.
 
 Kâr/zarar dengesi (karar gerekçesi):
-- İşlem başına risk: hesabın %1'i. 10 ardışık kayıp bile hesabı ~%10 eritir, batırmaz.
-- Risk/Ödül: Stop = 1.5 x ATR, Hedef = 3 x ATR  -> 1:2. Böylece kazanma oranı
-  %34'ün üzerinde olduğu sürece (komisyon hariç) sistem kârlıdır.
+- İşlem başına risk: hesabın %1'i (fiyat hareketi değil, STOP OLUNCA kaybedilen hesap payı).
+  10 ardışık kayıp bile hesabı ~%10 eritir, batırmaz.
+- Stop mesafesi FİYATIN %10-15'i: BTC'de %10-15'lik düzeltmeler normal olduğundan stop bu
+  gürültünün dışında durur (4 saatlik ATR x 3, en az %10, en fazla %15).
+  Stop geniş olduğu için pozisyon küçülür: %12 stop ile pozisyon değeri ~ bakiyenin %8'i.
+- Risk/Ödül 1:2 -> hedef fiyatta %20-30. Kazanma oranı %34'ün üzerindeyse sistem kârlıdır.
 - 1R kâra ulaşınca stop başa-baş (giriş) seviyesine çekilir: kazanan işlem kaybedene dönmez.
-- Maksimum kaldıraç 3x. Kaldıraç pozisyon büyüklüğünü değil, teminatı belirler;
-  büyüklük her zaman risk hesabından gelir. Düşük kaldıraç likidasyonu stopun çok uzağında tutar.
+- Maksimum kaldıraç 3x (izole). 3x'te likidasyon ~%33 uzakta, %15'lik en geniş stopun çok ötesinde.
+  Kaldıraç sadece teminatı belirler; büyüklük her zaman risk hesabından gelir.
 - Günlük maksimum zarar %3, üst üste 3 kayıpta 24 saat mola (duygusal/rejim koruması).
 - Aynı anda tek pozisyon.
 """
@@ -17,7 +20,9 @@ import os
 @dataclass
 class RiskConfig:
     risk_per_trade: float = 0.01        # hesabın %1'i
-    stop_atr_mult: float = 1.5          # stop mesafesi = 1.5 * ATR
+    stop_atr_mult: float = 3.0          # stop mesafesi = 3 * ATR(4s)
+    min_stop_pct: float = 0.10          # stop fiyatın en az %10 uzağında
+    max_stop_pct: float = 0.15          # en fazla %15 (daha genişse işlem yok)
     reward_risk: float = 2.0            # hedef = 2R
     breakeven_at_r: float = 1.0         # 1R kârda stop girişe çekilir
     breakeven_buffer: float = 0.0015    # komisyon+kaymayı karşılayan %0.15 tampon
@@ -30,7 +35,7 @@ class RiskConfig:
 
 @dataclass
 class StrategyConfig:
-    timeframe: str = "1h"
+    timeframe: str = "4h"
     ema_fast: int = 21
     ema_slow: int = 55
     ema_trend: int = 200
