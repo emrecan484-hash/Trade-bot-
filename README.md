@@ -1,6 +1,7 @@
-# BTC Futures Trade Bot
+# Kripto Futures Trade Bot
 
-Binance USDT-M Futures üzerinde **BTC/USDT perpetual** işlem yapan, risk yönetimi öncelikli bir bot.
+Binance USDT-M Futures'taki **tüm likit coinleri** tarayan, uygun pozisyonlara kendisi girip çıkan,
+risk yönetimi öncelikli bir bot. Çalıştıktan sonra onay beklemez.
 
 > ⚠️ **Uyarı:** Kaldıraçlı vadeli işlemler yüksek risk içerir ve bu bot kâr garantisi vermez.
 > Sırayla şunları yapın: **backtest → paper → testnet → küçük bakiyeyle canlı.**
@@ -15,6 +16,19 @@ Binance USDT-M Futures üzerinde **BTC/USDT perpetual** işlem yapan, risk yöne
 
 Sinyaller sadece kapanmış mumlarda üretilir, giriş bir sonraki mumda yapılır.
 
+## Coin seçimi ve portföy kuralları
+| Kural | Değer | Neden |
+|---|---|---|
+| Taranan coinler | Tüm USDT-M perpetual'lar | |
+| İşleme alınan | 24s hacmi ≥ 50M USDT olan **en hacimli 30 coin** (günde bir güncellenir) | Düşük hacimde kayma ve manipülasyon riski |
+| Hariç | Stablecoin'ler (USDC, FDUSD, ...) | Hareket etmezler |
+| Aynı anda en fazla | **5 pozisyon** → toplam açık risk ≤ %5 | |
+| Aynı yönde en fazla | **3 pozisyon** | Altcoinler BTC ile birlikte hareket eder; 5 long = tek büyük bahis |
+| Coin başına | 1 pozisyon | |
+| Öncelik | Aynı anda çok sinyal varsa hacmi yüksek coin önce | |
+
+Ayarlar `btcbot/config.py` → `PortfolioConfig`. Sadece belirli coinlerle çalışmak için `fixed_symbols` doldurun.
+
 ## Kâr / Zarar Dengesi (seçilen ayarlar)
 | Kural | Değer | Neden |
 |---|---|---|
@@ -25,8 +39,7 @@ Sinyaller sadece kapanmış mumlarda üretilir, giriş bir sonraki mumda yapıl�
 | Başa-baş | 1R kârda stop girişe (+%0.15) çekilir | Kazanan işlem kayba dönmez |
 | Kaldıraç | En fazla **3x**, izole marjin | Likidasyon stopun çok uzağında kalır |
 | Günlük zarar limiti | **%3** | O gün yeni işlem açılmaz |
-| Ardışık kayıp | **3 kayıpta 24 saat mola** | Kötü piyasa rejiminden korunma |
-| Eşzamanlı pozisyon | 1 | |
+| Ardışık kayıp | **4 kayıpta 24 saat mola** | Kötü piyasa rejiminden korunma |
 
 > **%1 fiyat hareketi değil, hesap riskidir.** Stop %12 uzaktaysa pozisyon küçülür:
 > 1.000 USDT bakiye, %12 stop → pozisyon ≈ 83 USDT; stop olursa kayıp 10 USDT (%1).
@@ -43,20 +56,26 @@ cp .env.example .env      # anahtarları ve BOT_MODE'u girin
 
 ## Kullanım
 ```bash
-python main.py backtest --days 365            # Binance'ten veri çekip test
-python main.py backtest --days 730 --trades   # işlemleri tek tek listele
-python main.py download --days 730 --out data/btc_4h.csv
-python main.py backtest --csv data/btc_4h.csv
+python main.py backtest --days 730 --top 30          # en hacimli 30 coin ile portföy testi
+python main.py backtest --days 730 --symbols BTC,ETH,SOL --trades
+python main.py backtest --days 730 --btc-only
 
-BOT_MODE=paper   python main.py run   # gerçek fiyat, sanal para (API anahtarı gerekmez)
-BOT_MODE=testnet python main.py run   # Binance Futures demo/testnet anahtarı ile
-BOT_MODE=live    python main.py run   # GERÇEK PARA – onay ister
+BOT_MODE=paper   python main.py run         # gerçek fiyat, sanal para (API anahtarı gerekmez)
+BOT_MODE=testnet python main.py run         # Binance Futures demo hesabı
+BOT_MODE=live    python main.py run --yes   # GERÇEK PARA, onay sormadan (veya BOT_AUTO_CONFIRM=1)
 ```
 
-- testnet/live modunda stop ve hedef borsada **reduce-only** emir olarak durur; bot kapansa bile pozisyon korunur.
-- İşlemler günler/haftalar sürebilir; funding ücreti küçük pozisyonda önemsizdir ama backtest'e dahil değildir.
-- Durum `state.json` dosyasına yazılır, yeniden başlatmada açık pozisyon unutulmaz.
-- API anahtarında **çekim (withdraw) iznini kapalı** tutun, mümkünse IP kısıtlaması koyun.
+- Bot her 4 saatlik mum kapanışında tüm coinleri tarar, pozisyonları yönetir, uygun olanlara kendisi girer.
+- testnet/live: stop ve hedef borsada **reduce-only** emir olarak durur; bot kapansa bile pozisyonlar korunur.
+  Stop emri konamazsa pozisyon hemen kapatılır (korumasız pozisyon bırakılmaz).
+- Başa-başa çekerken önce yeni stop konur, sonra eski iptal edilir.
+- Durum `state.json`'a yazılır; yeniden başlatmada açık pozisyonlar ve risk kilitleri unutulmaz.
+- Bot 7/24 çalışmalı: bir VPS'te `tmux`/`systemd` ile çalıştırın. Bilgisayar kapanırsa yeni pozisyon açılmaz
+  (açık pozisyonlar borsadaki stop/hedef emirleriyle korunmaya devam eder, ama başa-baş çekilemez).
+- İşlemler günler/haftalar sürebilir; funding ücreti backtest'e dahil değildir.
+- API anahtarında **çekim (withdraw) iznini kapalı** tutun, IP kısıtlaması koyun.
+- Backtest bugünkü en hacimli coinleri kullanır; geçmişte batan coinler listede olmadığı için
+  sonuçlar gerçeğinden biraz iyimser olabilir.
 
 ## Testler
 ```bash
@@ -69,9 +88,11 @@ btcbot/config.py      ayarlar (risk + strateji)
 btcbot/indicators.py  EMA, RSI, ATR
 btcbot/strategy.py    sinyal üretimi
 btcbot/risk.py        pozisyon büyüklüğü, günlük limit, mola
+btcbot/scanner.py     coin evreni (likit perpetual'lar)
+btcbot/portfolio.py   portföy limitleri (pozisyon/yön sınırı)
 btcbot/position.py    stop / hedef / başa-baş yönetimi
-btcbot/backtest.py    geçmiş veri testi
+btcbot/backtest.py    çoklu coin portföy backtest'i
 btcbot/exchange.py    Binance bağlantısı (ccxt)
-btcbot/bot.py         canlı döngü
+btcbot/bot.py         canlı döngü (çoklu coin, otonom)
 main.py               komut satırı
 ```

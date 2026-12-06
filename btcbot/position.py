@@ -15,17 +15,20 @@ class Position:
     risk_dist: float
     opened_at: int
     breakeven_done: bool = False
+    symbol: str = ""
+    last_candle: int = 0          # işlenen son mumun zamanı (canlı bot için)
 
     def to_dict(self):
         return asdict(self)
 
 
-def open_position(side: str, qty: float, fill: float, stop_dist: float, r: RiskConfig, ts: int) -> Position:
+def open_position(side: str, qty: float, fill: float, stop_dist: float, r: RiskConfig, ts: int,
+                  symbol: str = "") -> Position:
     if side == "long":
         stop, tp = fill - stop_dist, fill + stop_dist * r.reward_risk
     else:
         stop, tp = fill + stop_dist, fill - stop_dist * r.reward_risk
-    return Position(side, qty, fill, stop, tp, stop_dist, ts)
+    return Position(side, qty, fill, stop, tp, stop_dist, ts, symbol=symbol)
 
 
 def update_with_candle(pos: Position, candle: list, r: RiskConfig) -> Optional[Tuple[float, str]]:

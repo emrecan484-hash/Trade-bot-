@@ -6,7 +6,10 @@ from btcbot.indicators import ema, rsi, atr
 from btcbot.position import open_position, update_with_candle, pnl
 from btcbot.risk import position_size, RiskGuard, utc
 from btcbot.backtest import run_backtest
-from btcbot.strategy import signal_at
+from btcbot.strategy import signal_at, Signal
+from btcbot.backtest import run_portfolio_backtest
+from btcbot.portfolio import select_entries
+from btcbot.config import PortfolioConfig
 
 
 def test_ema_constant():
@@ -64,7 +67,7 @@ def test_guard_daily_loss_and_streak():
     assert g.can_trade(t, 1000)
     assert not g.can_trade(t, 969)                    # %3.1 günlük zarar
     g2 = RiskGuard(RiskConfig())
-    for _ in range(3):
+    for _ in range(RiskConfig().max_consecutive_losses):
         g2.on_trade_closed(t, -1)
     assert not g2.can_trade(t, 1000)
 
@@ -109,3 +112,44 @@ def test_wide_stop_still_risks_one_percent():
 
 def test_stop_beyond_liquidation_rejected():
     assert position_size(1_000, 100_000, 70_000, RiskConfig()) == 0.0   # %30 stop, 3x'te likidasyona çok yakın
+
+
+def _synthetic(seed, n=8000, start=30_000.0, vol=0.006):
+    random.seed(seed)
+    out, px, ts = [], start, 1_600_000_000_000
+    for i in range(n):
+        drift = 0.0006 if (i // 500) % 2 == 0 else -0.0006
+        o = px
+        px = max(0.01, px * (1 + drift + random.gauss(0, vol)))
+        hi, lo = max(o, px) * (1 + abs(random.gauss(0, 0.002))), min(o, px) * (1 - abs(random.gauss(0, 0.002)))
+        out.append([ts + i * 3_600_000, o, hi, lo, px, 1.0])
+    return out
+
+
+def test_select_entries_limits():
+    class P:  # açık pozisyon taklidi
+        def __init__(self, side): self.side = side
+    p = PortfolioConfig()
+    sig_l, sig_s = Signal("long", 1, 0.1, 0.01), Signal("short", 1, 0.1, 0.01)
+    cands = [(f"C{i}", sig_l) for i in range(6)] + [("S1", sig_s), ("S2", sig_s)]
+    chosen = select_entries(cands, {}, p)
+    assert len(chosen) == p.max_positions
+    assert sum(1 for _, s in chosen if s.side == "long") == p.max_same_direction
+    chosen = select_entries([("C0", sig_l), ("C9", sig_l)], {"C0": P("long")}, p)
+    assert [c[0] for c in chosen] == ["C9"]           # aynı coin'e ikinci pozisyon yok
+
+
+def test_portfolio_backtest_respects_limits():
+    data = {f"COIN{k}/USDT:USDT": _synthetic(k, start=10.0 * (k + 1), vol=0.006 + k * 0.001) for k in range(8)}
+    cfg = Config(); cfg.paper_balance = 1000
+    res = run_portfolio_backtest(data, cfg)
+    assert len({t["symbol"] for t in res.trades}) > 1
+    # aynı anda açık pozisyon sayısı limiti aşmamalı
+    events = sorted([(t["opened"], 1) for t in res.trades] + [(t["closed"], -1) for t in res.trades],
+                    key=lambda e: (e[0], e[1]))
+    open_n = peak = 0
+    for _, d in events:
+        open_n += d; peak = max(peak, open_n)
+    assert peak <= cfg.portfolio.max_positions
+    for t in res.trades:
+        assert t["pnl"] > -(t["balance"] - t["pnl"]) * 0.015

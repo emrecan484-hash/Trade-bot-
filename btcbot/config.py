@@ -11,7 +11,15 @@ Kâr/zarar dengesi (karar gerekçesi):
 - Maksimum kaldıraç 3x (izole). 3x'te likidasyon ~%33 uzakta, %15'lik en geniş stopun çok ötesinde.
   Kaldıraç sadece teminatı belirler; büyüklük her zaman risk hesabından gelir.
 - Günlük maksimum zarar %3, üst üste 3 kayıpta 24 saat mola (duygusal/rejim koruması).
-- Aynı anda tek pozisyon.
+
+Çoklu coin (portföy) kuralları:
+- Tüm USDT-M perpetual coinler taranır; sadece likit olanlar (24s hacim >= 50M USDT,
+  en hacimli 30 coin, stablecoin'ler hariç) işleme alınır. Düşük hacimli coinlerde kayma
+  ve manipülasyon riski yüksek.
+- Aynı anda en fazla 5 pozisyon -> toplam açık risk en fazla %5.
+- Aynı yönde en fazla 3 pozisyon: altcoinler BTC ile yüksek korelasyonlu, 5 long aslında
+  tek büyük bahistir.
+- Coin başına tek pozisyon. Günlük %3 zarar limiti ve mola tüm portföy için geçerli.
 """
 from dataclasses import dataclass, field
 import os
@@ -28,7 +36,7 @@ class RiskConfig:
     breakeven_buffer: float = 0.0015    # komisyon+kaymayı karşılayan %0.15 tampon
     max_leverage: int = 3
     max_daily_loss: float = 0.03        # günlük %3 zarar limiti
-    max_consecutive_losses: int = 3
+    max_consecutive_losses: int = 4     # portföyde daha çok işlem olduğu için 4
     cooldown_hours: int = 24
     max_position_notional_pct: float = 3.0  # pozisyon değeri <= 3 x bakiye (kaldıraçla uyumlu)
 
@@ -47,14 +55,27 @@ class StrategyConfig:
 
 
 @dataclass
+class PortfolioConfig:
+    max_positions: int = 5
+    max_same_direction: int = 3
+    universe_size: int = 30             # en hacimli N coin
+    min_quote_volume: float = 50_000_000  # 24s hacim alt sınırı (USDT)
+    universe_refresh_hours: int = 24
+    exclude: tuple = ("USDC", "FDUSD", "TUSD", "USDP", "DAI", "BUSD", "USDE", "EUR")
+    fixed_symbols: tuple = ()           # boş değilse sadece bu coinler işlenir
+
+
+@dataclass
 class Config:
-    symbol: str = "BTC/USDT:USDT"
+    symbol: str = "BTC/USDT:USDT"       # tek coin backtest'inde varsayılan
     mode: str = field(default_factory=lambda: os.getenv("BOT_MODE", "paper"))
     api_key: str = field(default_factory=lambda: os.getenv("BINANCE_API_KEY", ""))
     api_secret: str = field(default_factory=lambda: os.getenv("BINANCE_API_SECRET", ""))
     taker_fee: float = 0.0005           # %0.05
     slippage: float = 0.0002            # %0.02
     paper_balance: float = 1000.0
-    poll_seconds: int = 30
+    poll_seconds: int = 60
+    auto_confirm: bool = field(default_factory=lambda: os.getenv("BOT_AUTO_CONFIRM", "0") == "1")
+    portfolio: PortfolioConfig = field(default_factory=PortfolioConfig)
     risk: RiskConfig = field(default_factory=RiskConfig)
     strategy: StrategyConfig = field(default_factory=StrategyConfig)

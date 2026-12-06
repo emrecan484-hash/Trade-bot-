@@ -1,10 +1,11 @@
 """Geçmiş veride strateji + risk kurallarının testi."""
 import csv
 from dataclasses import dataclass, field
-from typing import List
+from typing import Dict, List
 
 from .config import Config
-from .position import open_position, update_with_candle, pnl
+from .portfolio import select_entries
+from .position import Position, open_position, update_with_candle, pnl
 from .risk import RiskGuard, position_size, utc
 from .strategy import compute_indicators, signal_at
 
@@ -31,59 +32,80 @@ class Result:
             f"Kâr faktörü        : {pf:.2f}",
             f"Maks. düşüş (DD)   : {self.max_drawdown * 100:.2f}%",
         ]
+        by_sym = {}
+        for t in self.trades:
+            by_sym.setdefault(t.get("symbol", "?"), []).append(t["pnl"])
+        if len(by_sym) > 1:
+            lines.append("Coin bazında PnL   :")
+            for sym, ps in sorted(by_sym.items(), key=lambda kv: -sum(kv[1])):
+                lines.append(f"  {sym.split('/')[0]:<10} {len(ps):>3} işlem  {sum(ps):>+10.2f} USDT")
         return "\n".join(lines)
 
 
-def run_backtest(candles: List[list], cfg: Config) -> Result:
+def run_portfolio_backtest(data: Dict[str, List[list]], cfg: Config) -> Result:
+    """Çoklu coin backtest. Sinyal mum kapanışında, giriş bir sonraki mumun açılışında.
+    Sözlük sırası öncelik sırasıdır (likiditesi yüksek coin önce)."""
     s, r = cfg.strategy, cfg.risk
-    ind = compute_indicators(candles, s)
+    ind = {sym: compute_indicators(c, s) for sym, c in data.items()}
+    idx = {sym: {c[0]: i for i, c in enumerate(cs)} for sym, cs in data.items()}
+    timeline = sorted({c[0] for cs in data.values() for c in cs})
     balance = peak = cfg.paper_balance
     res = Result(balance, balance)
     guard = RiskGuard(r)
-    pos = None
-    cost = cfg.taker_fee
+    positions: Dict[str, Position] = {}
+    pending: List[tuple] = []
 
-    for i in range(len(candles)):
-        c = candles[i]
-        if pos is not None and c[0] > pos.opened_at:
-            out = update_with_candle(pos, c, r)
-            if out:
-                exit_px, reason = out
-                exit_px *= (1 - cfg.slippage) if pos.side == "long" else (1 + cfg.slippage)
-                p = pnl(pos, exit_px, cost)
-                balance += p
-                guard.on_trade_closed(utc(c[0]), p)
-                res.trades.append({"opened": pos.opened_at, "closed": c[0], "side": pos.side,
-                                   "entry": pos.entry, "exit": exit_px, "qty": pos.qty,
-                                   "reason": reason, "pnl": p, "balance": balance})
-                pos = None
-        peak = max(peak, balance)
-        res.max_drawdown = max(res.max_drawdown, (peak - balance) / peak)
+    def close(sym, ts, exit_px, reason):
+        nonlocal balance
+        pos = positions.pop(sym)
+        exit_px *= (1 - cfg.slippage) if pos.side == "long" else (1 + cfg.slippage)
+        p = pnl(pos, exit_px, cfg.taker_fee)
+        balance += p
+        guard.on_trade_closed(utc(ts), p)
+        res.trades.append({"symbol": sym, "opened": pos.opened_at, "closed": ts, "side": pos.side,
+                           "entry": pos.entry, "exit": exit_px, "qty": pos.qty,
+                           "reason": reason, "pnl": p, "balance": balance})
 
-        # Sinyal i. mumun kapanışında; giriş (i+1). mumun açılışında.
-        if pos is None and i + 1 < len(candles):
-            sig = signal_at(ind, i, s, r)
-            if sig and guard.can_trade(utc(candles[i + 1][0]), balance):
-                nxt = candles[i + 1]
-                fill = nxt[1] * ((1 + cfg.slippage) if sig.side == "long" else (1 - cfg.slippage))
+    for ts in timeline:
+        # 1) Önceki mumda seçilen girişleri bu mumun açılışında aç
+        if pending and guard.can_trade(utc(ts), balance):
+            for sym, sig in pending:
+                i = idx[sym].get(ts)
+                if i is None or sym in positions:
+                    continue
+                o = data[sym][i][1]
+                fill = o * ((1 + cfg.slippage) if sig.side == "long" else (1 - cfg.slippage))
                 stop_px = fill - sig.stop_dist if sig.side == "long" else fill + sig.stop_dist
                 qty = position_size(balance, fill, stop_px, r)
                 if qty > 0:
-                    pos = open_position(sig.side, qty, fill, sig.stop_dist, r, nxt[0])
-                    # giriş mumunun kendisini de yönet
-                    out = update_with_candle(pos, nxt, r)
-                    if out:
-                        exit_px, reason = out
-                        exit_px *= (1 - cfg.slippage) if pos.side == "long" else (1 + cfg.slippage)
-                        p = pnl(pos, exit_px, cost)
-                        balance += p
-                        guard.on_trade_closed(utc(nxt[0]), p)
-                        res.trades.append({"opened": pos.opened_at, "closed": nxt[0], "side": pos.side,
-                                           "entry": pos.entry, "exit": exit_px, "qty": pos.qty,
-                                           "reason": reason, "pnl": p, "balance": balance})
-                        pos = None
+                    positions[sym] = open_position(sig.side, qty, fill, sig.stop_dist, r, ts, sym)
+        pending = []
+        # 2) Açık pozisyonları bu mumla yönet
+        for sym in list(positions):
+            i = idx[sym].get(ts)
+            if i is None:
+                continue
+            out = update_with_candle(positions[sym], data[sym][i], r)
+            if out:
+                close(sym, ts, *out)
+        peak = max(peak, balance)
+        res.max_drawdown = max(res.max_drawdown, (peak - balance) / peak)
+        # 3) Mum kapanışında sinyalleri topla
+        cands = []
+        for sym in data:
+            i = idx[sym].get(ts)
+            if i is None or i + 1 >= len(data[sym]):
+                continue
+            sig = signal_at(ind[sym], i, s, r)
+            if sig:
+                cands.append((sym, sig))
+        pending = select_entries(cands, positions, cfg.portfolio)
     res.end_balance = balance
     return res
+
+
+def run_backtest(candles: List[list], cfg: Config) -> Result:
+    return run_portfolio_backtest({cfg.symbol: candles}, cfg)
 
 
 def load_csv(path: str) -> List[list]:
