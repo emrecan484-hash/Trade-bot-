@@ -62,6 +62,11 @@ class PortfolioConfig:
     min_quote_volume: float = 50_000_000  # 24s hacim alt sınırı (USDT)
     universe_refresh_hours: int = 24
     exclude: tuple = ("USDC", "FDUSD", "TUSD", "USDP", "DAI", "BUSD", "USDE", "EUR")
+    # Binance'teki hisse / emtia / fon vadelileri (coin değil). Borsa bilgisinden de otomatik
+    # elenir; bu liste yedek güvencedir.
+    non_crypto: tuple = ("NVDA", "MSTR", "MU", "SNDK", "SKHYNIX", "XAU", "XAG", "SOXL", "SOXS", "KORU",
+                         "TSLA", "AAPL", "AMZN", "GOOGL", "META", "MSFT", "COIN", "HOOD", "CRCL",
+                         "PLTR", "AMD", "INTC", "TQQQ", "SQQQ", "SPY", "QQQ", "XPT", "XPD")
     fixed_symbols: tuple = ()           # boş değilse sadece bu coinler işlenir
 
 

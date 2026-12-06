@@ -153,3 +153,19 @@ def test_portfolio_backtest_respects_limits():
     assert peak <= cfg.portfolio.max_positions
     for t in res.trades:
         assert t["pnl"] > -(t["balance"] - t["pnl"]) * 0.015
+
+
+def test_non_crypto_excluded():
+    from btcbot.scanner import is_crypto
+    p = PortfolioConfig()
+    assert is_crypto({"base": "BTC", "info": {"underlyingType": "COIN"}}, p)
+    assert is_crypto({"base": "SOL", "info": {}}, p)
+    assert not is_crypto({"base": "NVDA", "info": {}}, p)
+    assert not is_crypto({"base": "NEWSTOCK", "info": {"underlyingType": "EQUITY"}}, p)
+    assert not is_crypto({"base": "GOLDX", "info": {"underlyingType": "COIN", "underlyingSubType": ["Commodity"]}}, p)
+
+
+def test_summary_has_quarters():
+    data = {"A/USDT:USDT": _synthetic(1)}
+    cfg = Config(); cfg.paper_balance = 1000
+    assert "Çeyrek bazında PnL" in run_portfolio_backtest(data, cfg).summary()

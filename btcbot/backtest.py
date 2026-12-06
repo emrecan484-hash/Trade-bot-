@@ -32,6 +32,14 @@ class Result:
             f"Kâr faktörü        : {pf:.2f}",
             f"Maks. düşüş (DD)   : {self.max_drawdown * 100:.2f}%",
         ]
+        by_q = {}
+        for t in self.trades:
+            d = utc(t["closed"])
+            by_q.setdefault(f"{d.year} Ç{(d.month - 1) // 3 + 1}", []).append(t["pnl"])
+        if by_q:
+            lines.append("Çeyrek bazında PnL :")
+            for q, ps in sorted(by_q.items()):
+                lines.append(f"  {q:<10} {len(ps):>3} işlem  {sum(ps):>+10.2f} USDT")
         by_sym = {}
         for t in self.trades:
             by_sym.setdefault(t.get("symbol", "?"), []).append(t["pnl"])
