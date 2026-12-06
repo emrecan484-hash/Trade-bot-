@@ -5,3 +5,4 @@ data/
 logs/
 state.json
 state.json.tmp
+backtest_sonuc.txt
