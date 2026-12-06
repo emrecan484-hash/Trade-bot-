@@ -16,6 +16,30 @@ risk yönetimi öncelikli bir bot. Çalıştıktan sonra onay beklemez.
 
 Sinyaller sadece kapanmış mumlarda üretilir, giriş bir sonraki mumda yapılır.
 
+## İki profil
+| | **swing** (varsayılan) | **gunluk** |
+|---|---|---|
+| Mum | 4 saat | 15 dakika |
+| Tarama | 4 saatte bir | 15 dakikada bir |
+| Stop | Fiyatın %10–15'i | Fiyatın %0.6–3'ü (2 × ATR) |
+| Hedef | 2R (fiyatta %20–30) | 2R (fiyatta %1.2–6) |
+| Kaldıraç | 3x | **20x** |
+| Hedefte ROE (teminat üzerinden) | ~%60–90 | **~%24–120** |
+| Stopta ROE | ~−%30–45 | ~−%12–60 |
+| Hesap riski / işlem | %1 | **%1** (aynı) |
+| Tutma süresi | Günler/haftalar | En fazla 24 saat |
+| Kayıp molası | 4 kayıpta 24 saat | 4 kayıpta 6 saat |
+
+> **ROE ≠ hesap getirisi.** Günlük profilde %1 stopla 1.000 USDT'lik hesapta pozisyon 1.000 USDT,
+> teminat 50 USDT olur. Hedefte +20 USDT (ROE **+%40**, hesap +%2), stopta −10 USDT (ROE −%20, hesap −%1).
+> Kaldıraç teminatı küçültür ama riski artırmaz; risk her zaman hesabın %1'idir.
+
+Profil seçimi: `BOT_PROFILE=gunluk` (ortam değişkeni) veya `--profile gunluk`.
+Her profil kendi durum (`state_<mod>_<profil>.json`) ve kayıt (`logs/bot_<mod>_<profil>.log`) dosyasını kullanır;
+iki profil aynı anda ayrı pencerelerde çalışabilir.
+
+Windows'ta çift tıklamalı dosyalar: `GUNLUK_TEST_ET.bat` (backtest), `GUNLUK_PAPER_BASLAT.bat` (sanal para).
+
 ## Coin seçimi ve portföy kuralları
 | Kural | Değer | Neden |
 |---|---|---|

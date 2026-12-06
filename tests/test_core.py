@@ -169,3 +169,53 @@ def test_summary_has_quarters():
     data = {"A/USDT:USDT": _synthetic(1)}
     cfg = Config(); cfg.paper_balance = 1000
     assert "Çeyrek bazında PnL" in run_portfolio_backtest(data, cfg).summary()
+
+
+def _gunluk():
+    from btcbot.config import apply_profile
+    return apply_profile(Config(profile="swing"), "gunluk")
+
+
+def test_gunluk_profile_risk_and_roe():
+    from btcbot.position import roe
+    cfg = _gunluk()
+    r = cfg.risk
+    assert cfg.strategy.timeframe == "15m" and r.max_leverage == 20
+    # 1.000 USDT, %1 stop -> pozisyon 1.000 USDT, stopta -10 USDT (%1), hedefte +20 USDT
+    qty = position_size(1000, 100.0, 99.0, r)
+    assert abs(qty * 1.0 - 10) < 1e-9
+    p = open_position("long", qty, 100.0, 1.0, r, 0)
+    assert abs(roe(p, 20.0, r.max_leverage) - 40.0) < 1e-6        # hedefte ROE +%40
+    assert abs(roe(p, -10.0, r.max_leverage) + 20.0) < 1e-6       # stopta ROE -%20
+    # en geniş stop (%3) likidasyondan (~%5) önce gelir -> pozisyon açılabilir
+    assert position_size(1000, 100.0, 97.0, r) > 0
+    # %4.5 stop likidasyona çok yakın -> reddedilir
+    assert position_size(1000, 100.0, 95.5, r) == 0.0
+
+
+def test_gunluk_max_hold_closes_position():
+    from btcbot.position import expired
+    r = _gunluk().risk
+    p = open_position("long", 1, 100, 1, r, 0)
+    tf = 15 * 60_000
+    assert not expired(p, 23 * 3_600_000, tf, r)
+    assert expired(p, 24 * 3_600_000 - tf, tf, r)
+
+
+def test_gunluk_portfolio_backtest_respects_one_percent():
+    cfg = _gunluk(); cfg.paper_balance = 1000
+    data = {}
+    for k in range(5):
+        random.seed(100 + k)
+        out, px, ts = [], 10.0 * (k + 1), (1_600_000_000_000 // 900_000) * 900_000
+        for i in range(6000):
+            drift = 0.0004 if (i // 300) % 2 == 0 else -0.0004
+            o = px; px *= 1 + drift + random.gauss(0, 0.0025)
+            out.append([ts + i * 900_000, o, max(o, px) * 1.001, min(o, px) * 0.999, px, 1.0])
+        data[f"D{k}/USDT:USDT"] = out
+    res = run_portfolio_backtest(data, cfg)
+    assert len(res.trades) > 20
+    for t in res.trades:
+        assert t["pnl"] > -(t["balance"] - t["pnl"]) * 0.013     # %1 + komisyon/kayma payı
+        assert (t["closed"] - t["opened"]) <= 24 * 3_600_000
+    print(res.summary())

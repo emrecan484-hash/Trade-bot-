@@ -59,3 +59,13 @@ def pnl(pos: Position, exit_price: float, fee: float) -> float:
     gross = (exit_price - pos.entry) * pos.qty if pos.side == "long" else (pos.entry - exit_price) * pos.qty
     fees = (pos.entry + exit_price) * pos.qty * fee
     return gross - fees
+
+
+def roe(pos: Position, pnl_value: float, leverage: int) -> float:
+    """Teminat üzerinden getiri (borsanın gösterdiği ROE %)."""
+    margin = pos.entry * pos.qty / max(leverage, 1)
+    return pnl_value / margin * 100 if margin > 0 else 0.0
+
+
+def expired(pos: Position, candle_ts: int, tf_ms: int, r: RiskConfig) -> bool:
+    return bool(r.max_hold_hours) and candle_ts + tf_ms - pos.opened_at >= r.max_hold_hours * 3_600_000

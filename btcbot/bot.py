@@ -9,13 +9,12 @@ from typing import Dict, List, Optional
 from .config import Config
 from .exchange import make_exchange, fetch_closed_candles, LiveBroker
 from .portfolio import select_entries
-from .position import Position, open_position, update_with_candle, pnl
+from .position import Position, open_position, update_with_candle, pnl, roe, expired
 from .risk import RiskGuard, position_size, utc
 from .scanner import build_universe
 from .strategy import generate_signal
 
 log = logging.getLogger("btcbot")
-STATE_FILE = "state.json"
 
 
 class Bot:
@@ -31,11 +30,12 @@ class Bot:
         self.universe: List[str] = []
         self.universe_ts = 0
         self.last_bar = 0
+        self.state_file = f"state_{cfg.mode}_{cfg.profile}.json"
         self._load()
 
     # --- durum kaydı (yeniden başlatmada pozisyonları unutmamak için) ---
     def _save(self):
-        tmp = STATE_FILE + ".tmp"
+        tmp = self.state_file + ".tmp"
         with open(tmp, "w") as f:
             json.dump({"mode": self.cfg.mode, "paper_balance": self.paper_balance,
                        "positions": {k: v.to_dict() for k, v in self.positions.items()},
@@ -43,12 +43,12 @@ class Bot:
                        "consecutive_losses": self.guard.consecutive_losses,
                        "paused_until": self.guard.paused_until.isoformat() if self.guard.paused_until else None},
                       f, indent=2)
-        os.replace(tmp, STATE_FILE)
+        os.replace(tmp, self.state_file)
 
     def _load(self):
-        if not os.path.exists(STATE_FILE):
+        if not os.path.exists(self.state_file):
             return
-        with open(STATE_FILE) as f:
+        with open(self.state_file) as f:
             st = json.load(f)
         if st.get("mode") != self.cfg.mode or "positions" not in st:
             log.warning("state.json bu moda/sürüme ait değil, yok sayılıyor.")
@@ -83,8 +83,9 @@ class Bot:
         if not self.live:
             self.paper_balance += p
         self.guard.on_trade_closed(utc(ts), p)
-        log.info("KAPANDI %-14s %-5s sebep=%-9s giriş=%g çıkış=%g PnL=%+.2f USDT | bakiye=%.2f",
-                 sym, pos.side, reason, pos.entry, exit_px, p, self.balance())
+        log.info("KAPANDI %-14s %-5s sebep=%-9s giriş=%g çıkış=%g PnL=%+.2f USDT ROE=%+.1f%% | bakiye=%.2f",
+                 sym, pos.side, reason, pos.entry, exit_px, p, roe(pos, p, self.cfg.risk.max_leverage),
+                 self.balance())
         del self.positions[sym]
         self.order_ids.pop(sym, None)
 
@@ -120,6 +121,18 @@ class Bot:
                         break
             if sym in self.positions and new:
                 pos.last_candle = new[-1][0]
+            if sym in self.positions and candles and expired(pos, candles[-1][0], self._tf_ms(), self.cfg.risk):
+                px = candles[-1][4]
+                if self.live:
+                    try:
+                        self.broker.close_market(sym, pos.side, pos.qty)
+                    except Exception as e:
+                        log.error("%s süre dolumu kapatma hatası: %s", sym, e)
+                        continue
+                    self.broker.cancel_all(sym)
+                else:
+                    px *= (1 - self.cfg.slippage) if pos.side == "long" else (1 + self.cfg.slippage)
+                self._closed(sym, candles[-1][0], px, "süre")
 
     # --- yeni giriş ---
     def scan_and_enter(self, candles_by_sym: Dict[str, list]):
@@ -171,9 +184,14 @@ class Bot:
                 self.broker.cancel_all(sym)
                 del self.positions[sym]
                 return
-        log.info("AÇILDI  %-14s %-5s qty=%g giriş=%g stop=%g (%.1f%%) hedef=%g risk≈%.2f USDT",
-                 sym, sig.side.upper(), qty, fill, pos.stop, sig.stop_dist / fill * 100,
-                 pos.take_profit, qty * sig.stop_dist)
+        lev = self.cfg.risk.max_leverage
+        margin = fill * qty / lev
+        log.info("AÇILDI  %-14s %-5s qty=%g giriş=%g stop=%g (%.2f%%) hedef=%g | %dx teminat=%.2f USDT | "
+                 "stopta %.2f USDT (ROE %.0f%%), hedefte +%.2f USDT (ROE +%.0f%%)",
+                 sym, sig.side.upper(), qty, fill, pos.stop, sig.stop_dist / fill * 100, pos.take_profit,
+                 lev, margin, qty * sig.stop_dist, -qty * sig.stop_dist / margin * 100,
+                 qty * sig.stop_dist * self.cfg.risk.reward_risk,
+                 qty * sig.stop_dist * self.cfg.risk.reward_risk / margin * 100)
         self._save()
 
     def step(self):
@@ -201,8 +219,9 @@ class Bot:
                  len(self.positions), list(self.positions), self.balance())
 
     def run(self):
-        log.info("Bot başladı | mod=%s tf=%s bakiye=%.2f USDT | maks %d pozisyon, işlem başı risk %%%.1f",
-                 self.cfg.mode, self.cfg.strategy.timeframe, self.balance(),
+        log.info("Bot başladı | mod=%s profil=%s tf=%s kaldıraç=%dx bakiye=%.2f USDT | maks %d pozisyon, "
+                 "işlem başı risk %%%.1f", self.cfg.mode, self.cfg.profile, self.cfg.strategy.timeframe,
+                 self.cfg.risk.max_leverage, self.balance(),
                  self.cfg.portfolio.max_positions, self.cfg.risk.risk_per_trade * 100)
         while True:
             try:

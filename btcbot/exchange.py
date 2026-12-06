@@ -63,7 +63,11 @@ class LiveBroker:
             self.ex.set_margin_mode("isolated", sym)
         except Exception as e:  # zaten isolated ise hata verir
             log.debug("margin mode %s: %s", sym, e)
-        self.ex.set_leverage(self.cfg.risk.max_leverage, sym)
+        try:
+            self.ex.set_leverage(self.cfg.risk.max_leverage, sym)
+        except Exception as e:
+            # Bazı coinlerde 20x yok. Risk değişmez (büyüklük risk hesabından gelir), sadece teminat artar.
+            log.warning("%s %dx kaldıraç ayarlanamadı: %s", sym, self.cfg.risk.max_leverage, e)
         self._prepared.add(sym)
 
     def balance(self) -> float:

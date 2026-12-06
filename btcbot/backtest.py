@@ -5,7 +5,8 @@ from typing import Dict, List
 
 from .config import Config
 from .portfolio import select_entries
-from .position import Position, open_position, update_with_candle, pnl
+from .config import timeframe_ms
+from .position import Position, open_position, update_with_candle, pnl, roe, expired
 from .risk import RiskGuard, position_size, utc
 from .strategy import compute_indicators, signal_at
 
@@ -32,6 +33,19 @@ class Result:
             f"Kâr faktörü        : {pf:.2f}",
             f"Maks. düşüş (DD)   : {self.max_drawdown * 100:.2f}%",
         ]
+        wr = [t["roe"] for t in self.trades if t["pnl"] > 0 and "roe" in t]
+        lr = [t["roe"] for t in self.trades if t["pnl"] <= 0 and "roe" in t]
+        if wr or lr:
+            lines.append(f"Ort. ROE (teminat) : kazanan {sum(wr) / len(wr) if wr else 0:+.1f}%  |  "
+                         f"kaybeden {sum(lr) / len(lr) if lr else 0:+.1f}%")
+        if self.trades:
+            days = max(1, (self.trades[-1]["closed"] - self.trades[0]["opened"]) / 86_400_000)
+            lines.append(f"Günlük ort. işlem  : {n / days:.1f}")
+        reasons = {}
+        for t in self.trades:
+            reasons[t["reason"]] = reasons.get(t["reason"], 0) + 1
+        if reasons:
+            lines.append("Çıkış sebepleri    : " + ", ".join(f"{k}={v}" for k, v in sorted(reasons.items())))
         by_q = {}
         for t in self.trades:
             d = utc(t["closed"])
@@ -57,6 +71,7 @@ def run_portfolio_backtest(data: Dict[str, List[list]], cfg: Config) -> Result:
     ind = {sym: compute_indicators(c, s) for sym, c in data.items()}
     idx = {sym: {c[0]: i for i, c in enumerate(cs)} for sym, cs in data.items()}
     timeline = sorted({c[0] for cs in data.values() for c in cs})
+    tf_ms = timeframe_ms(s.timeframe)
     balance = peak = cfg.paper_balance
     res = Result(balance, balance)
     guard = RiskGuard(r)
@@ -72,7 +87,8 @@ def run_portfolio_backtest(data: Dict[str, List[list]], cfg: Config) -> Result:
         guard.on_trade_closed(utc(ts), p)
         res.trades.append({"symbol": sym, "opened": pos.opened_at, "closed": ts, "side": pos.side,
                            "entry": pos.entry, "exit": exit_px, "qty": pos.qty,
-                           "reason": reason, "pnl": p, "balance": balance})
+                           "reason": reason, "pnl": p, "balance": balance,
+                           "roe": roe(pos, p, r.max_leverage)})
 
     for ts in timeline:
         # 1) Önceki mumda seçilen girişleri bu mumun açılışında aç
@@ -96,6 +112,8 @@ def run_portfolio_backtest(data: Dict[str, List[list]], cfg: Config) -> Result:
             out = update_with_candle(positions[sym], data[sym][i], r)
             if out:
                 close(sym, ts, *out)
+            elif expired(positions[sym], ts, tf_ms, r):      # günlük profilde süre doldu
+                close(sym, ts, data[sym][i][4], "süre")
         peak = max(peak, balance)
         res.max_drawdown = max(res.max_drawdown, (peak - balance) / peak)
         # 3) Mum kapanışında sinyalleri topla

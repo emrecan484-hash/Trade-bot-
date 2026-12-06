@@ -39,6 +39,7 @@ class RiskConfig:
     max_consecutive_losses: int = 4     # portföyde daha çok işlem olduğu için 4
     cooldown_hours: int = 24
     max_position_notional_pct: float = 3.0  # pozisyon değeri <= 3 x bakiye (kaldıraçla uyumlu)
+    max_hold_hours: float = 0           # 0 = süre sınırı yok; günlük profilde 24 saat
 
 
 @dataclass
@@ -81,6 +82,48 @@ class Config:
     paper_balance: float = 1000.0
     poll_seconds: int = 60
     auto_confirm: bool = field(default_factory=lambda: os.getenv("BOT_AUTO_CONFIRM", "0") == "1")
+    profile: str = field(default_factory=lambda: os.getenv("BOT_PROFILE", "swing"))
     portfolio: PortfolioConfig = field(default_factory=PortfolioConfig)
     risk: RiskConfig = field(default_factory=RiskConfig)
     strategy: StrategyConfig = field(default_factory=StrategyConfig)
+
+    def __post_init__(self):
+        apply_profile(self, self.profile)
+
+
+PROFILES = ("swing", "gunluk")
+
+
+def apply_profile(cfg: "Config", name: str) -> "Config":
+    """swing : 4 saatlik mum, %10-15 stop, 3x kaldıraç, işlemler günler/haftalar sürer.
+    gunluk: 15 dakikalık mum, %0.6-3 stop, 20x kaldıraç, en fazla 24 saat tutulur.
+
+    Günlük profilde kâr/zarar dengesi:
+    - Hesap riski yine işlem başına %1. Kaldıraç sadece teminatı küçültür.
+    - Hedef 2R: fiyatta %1.2-6 -> 20x'te teminat üzerinden (ROE) %24-120 kâr.
+    - Stop olursa ROE -%12-60 ama hesaptan giden sadece %1.
+    - Örnek: 1.000 USDT, %1 stop -> pozisyon 1.000 USDT, teminat 50 USDT (20x).
+      Hedef: +20 USDT (ROE +%40), stop: -10 USDT (ROE -%20, hesabın %1'i).
+    - 20x'te likidasyon ~%5 uzakta; en geniş stop %3 olduğu için stop her zaman önce gelir.
+    - 4 kayıpta 6 saat mola, günlük %3 zarar limiti.
+    """
+    name = (name or "swing").lower()
+    if name not in PROFILES:
+        raise SystemExit(f"Bilinmeyen profil: {name}. Seçenekler: {', '.join(PROFILES)}")
+    cfg.profile = name
+    if name == "gunluk":
+        s, r, p = cfg.strategy, cfg.risk, cfg.portfolio
+        s.timeframe, s.ema_fast, s.ema_slow, s.ema_trend = "15m", 9, 21, 200
+        s.min_atr_pct = 0.001
+        r.stop_atr_mult, r.min_stop_pct, r.max_stop_pct = 2.0, 0.006, 0.03
+        r.reward_risk, r.breakeven_at_r = 2.0, 1.0
+        r.max_leverage = 20
+        r.cooldown_hours = 6
+        r.max_hold_hours = 24
+        p.universe_refresh_hours = 4
+    return cfg
+
+
+def timeframe_ms(tf: str) -> int:
+    unit = {"m": 60_000, "h": 3_600_000, "d": 86_400_000, "w": 604_800_000}[tf[-1]]
+    return int(tf[:-1]) * unit
