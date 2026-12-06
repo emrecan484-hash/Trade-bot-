@@ -92,6 +92,10 @@ def main():
             if ans.strip() != "EVET":
                 print("İptal edildi.")
                 return
+        os.makedirs("logs", exist_ok=True)
+        fh = logging.FileHandler(f"logs/bot_{cfg.mode}.log", encoding="utf-8")
+        fh.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+        logging.getLogger().addHandler(fh)
         from btcbot.bot import Bot
         Bot(cfg).run()
 
